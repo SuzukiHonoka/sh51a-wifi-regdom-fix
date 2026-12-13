@@ -10,3 +10,4 @@ __pycache__/
 *.jar
 *.xml
 .DS_Store
+scripts/build/

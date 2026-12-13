@@ -2,6 +2,8 @@
 
 Root-cause analysis of QCA6390 Wi-Fi regulatory restrictions on the NTT DOCOMO **SH-51A (AQUOS R5G)** and a **persistent, partition-safe fix** for discovering 5 GHz Wi-Fi channels (UNII-3 ch 149–165 and UNII-2e ch 100–144) when no SIM card is inserted or cellular service is unavailable — without unlocking the bootloader, flashing partitions, or modifying firmware images.
 
+The same firmware blocks the **hotspot** from using 5 GHz for a separate reason (an immutable Sharp resource overlay plus a compiled-out Settings picker). That half is documented in [Second Restriction: the Hotspot Refuses to Use 5 GHz](#second-restriction-the-hotspot-refuses-to-use-5-ghz), and it is fixed the same way: `/data`-only, one temporary root, surviving reboots.
+
 Tested on:
 - **Model:** `DOCOMO/SH-51A/SH-51A:12/S3290/03.00.06:user/release-keys` (`Banagher`)
 - **WLAN Chipset / Driver / FW:** Qualcomm **QCA6390** (`qca_cld3_qca6390.ko` v`5.2.022.5U`, `FW:1.0.1.0.1094.0`, `bdwlan.e17`, `regdb.bin`)
@@ -147,6 +149,120 @@ adb reboot
 
 ---
 
+## Second Restriction: the Hotspot Refuses to Use 5 GHz
+
+Fixing the country code makes 5 GHz **clients** work, but the **access point** stays on 2.4 GHz. That is a different gate, in a different layer, and it is also fixable without touching a partition.
+
+### Symptom
+
+- The Settings hotspot page has no "AP band" picker on this model, so the hotspot always comes up on 2.4 GHz.
+- Starting it explicitly on 5 GHz fails and logs:
+  ```text
+  WifiApConfigUtil: Can not start softAp with 5GHz band, not supported.
+  ```
+
+### Root cause: two independent gates
+
+**1. A framework resource, pinned by a second Sharp overlay**
+
+`ApConfigUtil.isSoftAp5GhzSupported()` reads `R.bool.config_wifi5ghzSupport` from the `com.android.wifi.resources` package. On this device that package resolves to `false`, because:
+
+| Overlay | Path | Priority | `config_wifi5ghzSupport` |
+| --- | --- | --- | --- |
+| `com.android.wifi.resources.sharp.commonall` | `/product` (Sharp) | **1000** | `false` |
+| `com.android.wifi.resources.overlay.common` | `/product` (AOSP `WifiResCommon_Sys`) | 0 | `true` |
+| AOSP `ServiceWifiResources` default | — | — | `false` |
+
+The Sharp overlay wins, and it is `mIsMutable=false`, so `cmd overlay disable` cannot turn it off. Disabling it wholesale is not the fix either: it also carries 6 GHz support, `config_wifi_revert_country_code_on_cellular_loss`, SAE soft-AP support and the scan/RSSI arrays. `config_wifiSoftap5ghzSupported` stays `true` and is simply not consulted by `ApConfigUtil`.
+
+The wifi service reads the boolean once, when its process starts, so nothing short of a reboot makes a new value visible to it.
+
+**2. The Settings band picker is compiled shut for this model**
+
+`WifiTetherApBandPreferenceController.isAvailable()` in `Settings-sharp-release.apk` switches on `ro.sh.devd`. Only `sd0a0`, `se0a0`, `se0m0` (and two others) are handled; this device reports `sd095`, which falls through to `false`, so the `ListPreference` is removed from the page. No resource overlay can unhide it, and `resetprop ro.sh.devd=...` would only last until the next boot and would also change what other Sharp apps do. The band is therefore set through the API instead (see below).
+
+### Why `cmd overlay fabricate` looks like it works and then doesn't
+
+`cmd overlay fabricate` is the obvious tool, and it does make `cmd overlay lookup` report `true` — until the next reboot, when the overlay is silently gone:
+
+- `OverlayManagerShellCommand.runFabricate()` **hardcodes** the owning package to `com.android.shell`;
+- `OverlayManagerService`'s constructor then runs, at every boot:
+  ```java
+  settings.removeIf(oi -> oi.isFabricated && SHELL_PKG.equals(oi.packageName));
+  ```
+  with `SHELL_PKG = "com.android.shell"`. Every shell-owned fabricated overlay is deleted during boot.
+
+`OverlayManagerService.executeRequest()` skips the package-ownership check when the caller is **uid 0**, so a root process may register the same fabricated overlay under a package that is not filtered — `android`, which always exists. That overlay survives reboots.
+
+### What the fix does
+
+`scripts/src/Enable5GhzSoftAp.java` is a ~330-line helper that runs under `app_process` as uid 0 and talks to `IOverlayManager` / `IWifiManager` through reflection (with a hidden-API exemption), so it dexes against the JDK alone and bundles none of the framework:
+
+1. **`overlay`** — builds `FabricatedOverlay("android", "Enable5GhzSoftAp", "com.android.wifi.resources")`, sets the overlayable `WifiCustomization`, sets `com.android.wifi.resources:bool/config_wifi5ghzSupport` to `TYPE_INT_BOOLEAN 1`, and registers **and enables** it in a single `OverlayManagerTransaction` (so a crash cannot leave a registered-but-disabled overlay behind).
+2. **`band [channel]`** — reads the saved `SoftApConfiguration`, rewrites only the band/channel fields through the copy constructor, and writes it back with `IWifiManager.setSoftApConfiguration()`. SSID, passphrase, security type and every other field are carried over untouched and never printed.
+3. **`status`** / **`revert`** — read back or unregister the overlay.
+
+Everything it writes lives under `/data`: the overlay-manager store and `WifiConfigStoreSoftAp.xml`. No partition is written, no firmware is edited, the bootloader is never involved. Root is needed **once**, for the registration; after the reboot the overlay and the band persist on their own, so hotspot 5 GHz no longer depends on having root on that boot.
+
+### Order matters
+
+The wifi service caches `config_wifi5ghzSupport` at process start, so the two steps cannot be merged:
+
+```bash
+./scripts/enable_5ghz_softap.sh build      # host: javac + d8 -> scripts/build/Enable5GhzSoftAp.dex
+./scripts/enable_5ghz_softap.sh apply      # root once: register + enable the overlay
+adb reboot                                 # wifi service now sees config_wifi5ghzSupport = true
+./scripts/enable_5ghz_softap.sh band 36    # move the saved hotspot to 5 GHz, channel 36
+./scripts/enable_5ghz_softap.sh status     # overlay state + band, no SSID/passphrase
+```
+
+`apply` needs an active root channel (`ROOT_MODE=auto` picks Magisk `su` if present, otherwise `sud` + `ctxrun u:r:shell:s0`). It never reboots on its own.
+
+### Band semantics on this build (measured, not assumed)
+
+`WifiApConfigStore.sanitizePersistentApConfig()` normalises what is saved, and the result is verifiable in `/data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml`:
+
+| You pass | `BandChannelMap` stored | Log |
+| --- | --- | --- |
+| `band 36` (explicit 5 GHz channel) | `Band = 2` (`BAND_5GHZ`), `Channel = 36` | — |
+| `band 0` / `band` (ACS) | `Band = 3` (`BAND_2GHZ \| BAND_5GHZ`), `Channel = 0` | `WifiApConfigStore: Supplied ap config band without 2.4G, add allowing for 2.4GHz` |
+
+So a 5 GHz-only configuration with ACS is widened by the framework to "both bands", presumably so the AP can fall back to 2.4 GHz if the driver cannot find a usable 5 GHz channel. **Passing an explicit channel is what pins the hotspot to 5 GHz**, which is why the example above uses `band 36` rather than a bare `band`.
+
+Valid 5 GHz channels for `band <n>`: `36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161, 165`. Which of them the driver will actually accept still depends on the active country code (see the table above): with the SIM in, `CN` allows 36–48, 52–64 and 149–165 but blocks 100–144; without a SIM the default `NZ` allows all 25.
+
+### How to verify the band the AP actually came up on
+
+The Settings UI shows no band and no channel, and `WifiConfigStoreSoftAp.xml` only records what was *requested*. The authoritative answer is hostapd's own log, because with `hw_mode=any` / `channel=0` the ACS runs in the driver and reports its choice back:
+
+```bash
+adb logcat -d -b all | grep ' I hostapd' | grep -iE 'ACS|freq=|AP-ENABLED'
+```
+
+Measured on this device (`Band = 3`, `Channel = 0`, SIM in, country code `CN`), hotspot started from Settings:
+
+```text
+I hostapd : ACS: Offloading to driver
+I hostapd : nl80211: ACS Results: PFreq: 5745 SFreq: 5765 BW: 80 VHT0: 155 VHT1: 0 HW_MODE: 2 EDMGCH: 0
+I hostapd : wlan0: ACS-COMPLETED freq=5745 channel=149
+I hostapd : wlan0: interface state HT_SCAN->ENABLED
+I hostapd : wlan0: AP-ENABLED
+I hostapd : wlan0: IEEE 802.11 driver had channel switch: freq=5745, ht=1, vht_ch=0x0, offset=1, width=3 (80 MHz), cf1=5775, cf2=0
+```
+
+How to read it: `HW_MODE: 2` is `HOSTAPD_MODE_IEEE80211A` (5 GHz), `freq=5745` is channel 149 (UNII-3), `BW: 80` with `cf1=5775` (channel 155) is an 80 MHz block at 149/80, and `dfs=0` means no radar wait before clients can associate. A 2.4 GHz fallback would instead print `HW_MODE: 1` and a `freq` in 2412–2472.
+
+`dumpsys wifi` is *not* evidence here: `mCurrentSoftApConfiguration.mBand: 3` is the request, `mCurrentSoftApInfoMap` is empty while no client is connected, and `channel_frequency=0` in `mSoftApTetheredEvents` only fills in later. `iw` is not shipped in this image either.
+
+### Caveats
+
+- **Do not `sed` the XML and then reboot cleanly.** `system_server` holds the config in memory and writes it back on shutdown, so the edit is overwritten. Use `setSoftApConfiguration()`; that is the only writer that also updates the in-memory copy.
+- **Do not `force-softap-band` / `force-softap-channel`.** `cmd wifi` keeps those in memory only; they vanish with the next reboot and bypass nothing that persists.
+- **`config_wifi5ghzSupport` is now `true` for every reader**, which is the point, but it also means anything else gated by that boolean (for example the Settings UI path that checks `WifiManager.is5GHzBandSupported()`) will now behave as on a 5 GHz-capable device. `revert` + reboot restores stock behaviour.
+- The helper never starts a hotspot, never prints the SSID or passphrase, and never reads `/vendor`.
+
+---
+
 ## Offline Firmware Analysis Tool (`scripts/inspect_regdb.py`)
 
 No proprietary firmware binaries are shipped in this repository. To inspect your own device's QCA6390 `regdb.bin`, `qca_cld3_qca6390.ko`, or `bdwlan.e17`:
@@ -176,7 +292,10 @@ sh51a-wifi-regdom-fix/
 ├── README.md
 ├── scripts/
 │   ├── inspect_regdb.py           # Pure-stdlib QCA6390 regdb.bin decoder, driver diff & BDF 5 GHz CTL checker
-│   └── set_wifi_default_cc.sh     # Host-side ADB inspect / set / revert helper using IWifiManager tx 37
+│   ├── set_wifi_default_cc.sh     # Host-side ADB inspect / set / revert helper using IWifiManager tx 37
+│   ├── enable_5ghz_softap.sh      # Host-side build / apply / band / status / revert helper for the 5 GHz hotspot
+│   └── src/
+│       └── Enable5GhzSoftAp.java  # uid-0 app_process helper: fabricated overlay android:Enable5GhzSoftAp + SoftAp band
 └── dumps/
     ├── wifi_hw_fw_info.txt        # Sanitized QCA6390 hardware, driver, FW & kernel config summary
     ├── regdb_decoded_summary.txt  # Decoded Sharp regdb.bin rules for 00/01/02/JP/CN/US/NZ/HK/SG/TW/KR/AU/GB/DE
@@ -190,3 +309,4 @@ sh51a-wifi-regdom-fix/
 Intentionally excluded from this repository:
 - Device serial numbers, MAC addresses, BSSIDs, SSIDs, Wi-Fi PSKs, ICCID/IMEI/IMSI, IP addresses, and local host paths.
 - Proprietary Qualcomm/Sharp firmware and system binaries (`regdb.bin`, `bdwlan.*`, `amss20.bin`, `qca_cld3_qca6390.ko`, `*.apk`, `*.jar`).
+- Build output (`scripts/build/`, including the dex) is git-ignored — `enable_5ghz_softap.sh build` produces it locally.
