@@ -254,6 +254,31 @@ How to read it: `HW_MODE: 2` is `HOSTAPD_MODE_IEEE80211A` (5 GHz), `freq=5745` i
 
 `dumpsys wifi` is *not* evidence here: `mCurrentSoftApConfiguration.mBand: 3` is the request, `mCurrentSoftApInfoMap` is empty while no client is connected, and `channel_frequency=0` in `mSoftApTetheredEvents` only fills in later. `iw` is not shipped in this image either.
 
+### "Always 5 GHz": pin it once, and why there is no band switch in Settings
+
+There is no band control in the hotspot UI on this model, so there is nothing to toggle: the page offers only the master switch, SSID, security, password and auto-off.
+
+The preference does exist in the APK — `com.android.settings.wifi.tether.WifiTetherApBandPreferenceController`, key `wifi_tether_network_ap_band` — but its visibility is decided in code, not by a resource. `isAvailable()` switches on `ro.sh.devd` against an allowlist (`st095`, `st076`, `st066`, `se0m0`, `se0a0`, `sd0a0`); this device reports `sd095`, which is not in it, so the row is never added. An RRO can replace resources but cannot add code-gated UI, so an overlay cannot bring the row back either.
+
+And even on the models where it *is* shown, the choices cannot pin 5 GHz. The arrays in this build are:
+
+```text
+array/wifi_ap_band          = ["1", "3"]                     # BAND_2GHZ, BAND_2GHZ|BAND_5GHZ
+array/wifi_ap_band_summary  = [choose_2G, prefer_5G]
+```
+
+Two entries: "2.4 GHz only" and "2.4 + 5 GHz (prefer 5 GHz)". There is no 5 GHz-only entry — the strongest the UI can express is a preference, which an ACS driver may ignore.
+
+So "always 5 GHz" is a stored-configuration property, not a UI setting, and it is set **once**:
+
+```bash
+./scripts/enable_5ghz_softap.sh band 149     # Band=2, Channel=149 in the XML
+```
+
+The channel is not optional: `sanitizePersistentApConfig()` widens a 5 GHz-only **ACS** request (`Channel=0`) back to `Band=3`, which is how the request turns into "both bands" and lets the driver fall back. A fixed channel is what makes `Band=2` stick.
+
+After that nothing has to be run per boot. The FRRO is already persistent, and the stored `BandChannelMap` is what every later hotspot start reads. Editing SSID, security or password in Settings is safe: those controllers write `new SoftApConfiguration.Builder(getSoftApConfiguration()).setSsid(...)`, which carries band and channel across untouched. If something else does reset the map to dual-band ACS, re-run the one `band` command.
+
 ### Caveats
 
 - **Do not `sed` the XML and then reboot cleanly.** `system_server` holds the config in memory and writes it back on shutdown, so the edit is overwritten. Use `setSoftApConfiguration()`; that is the only writer that also updates the in-memory copy.
