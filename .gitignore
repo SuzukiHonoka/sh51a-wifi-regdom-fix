@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+*.bin
+*.elf
+*.e0*
+*.e1*
+*.e2*
+*.ko
+*.apk
+*.jar
+*.xml
+.DS_Store

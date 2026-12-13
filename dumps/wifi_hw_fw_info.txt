@@ -1,0 +1,38 @@
+# Sharp AQUOS R5G (DOCOMO SH-51A / S3290) — Wi-Fi Hardware, Firmware & Regulatory Info (Sanitized)
+
+Build Fingerprint : DOCOMO/SH-51A/SH-51A:12/S3290/03.00.06:user/release-keys
+Kernel            : 4.19.125-perf #1 SMP PREEMPT Wed Mar 29 03:03:13 JST 2023 (aarch64)
+SoC               : Qualcomm SM8250 (Snapdragon 865)
+Cellular Modem    : External Qualcomm SDX55M (separate from WLAN; only supplies telephony ISO country code)
+
+WLAN Chipset      : Qualcomm QCA6390 (PCIe 0000:01:00.0, vendor=0x17cb, device=0x1101)
+WLAN Driver       : qca_cld3_qca6390.ko (v5.2.022.5U, 2023-03-28T19:01:39Z)
+WLAN Firmware     : FW:1.0.1.0.1094.0 (/vendor/firmware_mnt/image/qca6390/amss20.bin)
+Active BDF        : /vendor/firmware_mnt/image/qca6390/bdwlan.e17 (identical to bdwlan.elf & bdwlan.e16)
+Active RegDB      : /vendor/firmware_mnt/image/qca6390/regdb.bin (offloaded FW regulatory DB)
+Driver Config     : /vendor/etc/wifi/qca6390/WCNSS_qcom_cfg.ini
+Android Wi-Fi APEX: /apex/com.android.wifi (Android 12 / API 31)
+Vendor Overlays   : /product/overlay/WifiOverlay-common/WifiOverlay-common.apk
+                    /product/overlay/WifiOverlay-banagher/WifiOverlay-banagher.apk
+                    /vendor/overlay/WifiResTarget.apk
+
+Relevant System Properties:
+  ro.boot.wificountrycode        = 00
+  ro.wifi.channels               = (empty)
+  vendor.wlan.driver.version     = 5.2.022.5U
+  vendor.wlan.firmware.version   = FW:1.0.1.0.1094.0 HW:HW_VERSION=ffffffff.
+  wifi.interface                 = wlan0
+
+Kernel Config Flags (from /proc/config.gz):
+  CONFIG_CFG80211=y
+  CONFIG_CFG80211_INTERNAL_REGDB=y
+  CONFIG_CFG80211_REQUIRE_SIGNED_REGDB=y
+  CONFIG_CFG80211_USE_KERNEL_REGDB_KEYS=y
+  CONFIG_CFG80211_CRDA_SUPPORT=y
+  CONFIG_SHARP_WLAN_FACTORY=m
+
+Stock Firmware File Sizes & SHA-256 (files not redistributed in this repo):
+  regdb.bin          :    19348 B  sha256=312d1e60ddcc44373d68c37874a186f23cf4281c66061ac1f7afab68e16423d0
+  bdwlan.e17         :    57844 B  sha256=56b7a373dde8ea1cc53313d5303fdf6dafc5b838318a8749c85a6a830a5128ae
+  amss20.bin         :  4352144 B  sha256=16350944a77b4e1b5466bec034c96a5f913882599e7ac81cb9bf5cd03a4d9d90
+  qca_cld3_qca6390.ko: 11182037 B  sha256=64edcf4244d033ba22725cd67ebaf8b88c71065486ccf0df94e80a85369daebc

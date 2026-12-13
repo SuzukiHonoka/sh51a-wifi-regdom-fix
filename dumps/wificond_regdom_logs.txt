@@ -1,0 +1,71 @@
+# Live wificond, dmesg & WifiCountryCode Regulatory Transition Logs (Sanitized)
+# Device: DOCOMO/SH-51A/SH-51A:12/S3290/03.00.06:user/release-keys
+
+================================================================================
+1. Kernel boot / firmware download (dmesg)
+================================================================================
+cnss: FW name added with prefix: qca6390/amss20.bin
+cnss: Sending BDF download message, state: 0x6013, type: 4
+cnss: FW name added with prefix: qca6390/regdb.bin
+cnss: Downloading BDF: qca6390/regdb.bin, size: 19348
+cnss: Sending BDF download message, state: 0x6013, type: 1
+cnss: FW name added with prefix: qca6390/bdwlan.e17
+cnss: Downloading BDF: qca6390/bdwlan.e17, size: 57844
+ueventd: firmware: loading 'wlan/qca_cld/qca6390/WCNSS_qcom_cfg.ini'
+wlan: [265:I:HIF]  *********** QCA6390 *************
+wlan: [550:I:dfs] WLAN_DEBUG_DFS_ALWAYS : wlan_dfs_pdev_obj_create_notification: 421: dfs_offload 1
+wlan: [550:I:REGULATORY] reg_set_band: 483: set band bitmap: 3
+
+================================================================================
+2. Initial boot state BEFORE cellular country code (default country = "00")
+   Notice: 5745-5825 MHz (ch 149-165) are COMPLETELY ABSENT because Sharp's
+   regdb.bin maps country "00" (pair=0x006d, dmn5=48) to Japan's 5 GHz bands.
+================================================================================
+I wificond: 5Ghz non-DFS frequencies:
+I wificond: 5Ghz DFS frequencies: 5180 5200 5220 5240 5260 5280 5300 5320 5500 5520 5540 5560 5580 5600 5620 5640 5660 5680 5700 5720
+
+================================================================================
+3. After SDX55M modem reports MCC 460 (gsm.operator.iso-country = cn)
+   Notice: ch 149-165 (5745-5825 MHz) appear immediately; ch 100-144 (5500-5720)
+   are removed per China SRRC rules (13 2.4G + 13 5G = 26 channels total).
+================================================================================
+I wificond: Regulatory domain changed to country: CN on wiphy_index: 0
+I wificond: 5Ghz non-DFS frequencies: 5180 5200 5220 5240 5745 5765 5785 5805 5825
+I wificond: 5Ghz DFS frequencies: 5260 5280 5300 5320
+I wpa_supplicant: wlan0: CTRL-EVENT-REGDOM-CHANGE init=DRIVER type=COUNTRY alpha2=CN
+D WifiCountryCode: updateCountryCode to CN
+I wpa_supplicant: wlan0: CTRL-EVENT-REGDOM-CHANGE init=USER type=COUNTRY alpha2=CN
+D WifiNative: onSetCountryCodeSucceeded: CN
+I WifiCountryCode: Receive onSetCountryCodeSucceeded CN
+wlan: [3139:I:wifipos] wifi_pos_get_ch_info: 461: num channels: 26
+
+================================================================================
+4. Before & After applying Option 1 (IWifiManager.setDefaultCountryCode("NZ"))
+================================================================================
+--- Before (dumpsys wifi) ---
+mRevertCountryCodeOnCellularLoss: true
+DefaultCountryCode(system property): 00
+DefaultCountryCode(config store): 00
+mDriverCountryCode: CN
+mTelephonyCountryCode: CN
+mOverrideCountryCode: null
+
+--- Applied via binder transaction 37 (setDefaultCountryCode) ---
+I WifiCountryCode: Default country code updated in config store: NZ
+
+--- After (dumpsys wifi) ---
+mRevertCountryCodeOnCellularLoss: true
+DefaultCountryCode(system property): 00
+DefaultCountryCode(config store): NZ
+mDriverCountryCode: CN
+mTelephonyCountryCode: CN
+mOverrideCountryCode: null
+
+--- Persisted in /data/misc/apexdata/com.android.wifi/WifiConfigStore.xml ---
+<Settings>
+<map name="Values">
+  ...
+  <string name="wifi_default_country_code">NZ</string>
+  ...
+</map>
+</Settings>

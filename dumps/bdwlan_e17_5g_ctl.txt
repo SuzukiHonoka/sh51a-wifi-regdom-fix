@@ -1,0 +1,18 @@
+# QCA6390 Board Data File (bdwlan.e17) — 5 GHz Capability Check (Sanitized)
+
+File          : /vendor/firmware_mnt/image/qca6390/bdwlan.e17
+Size          : 57844 bytes (ELF PT_LOAD payload: 0xddf4 bytes at file offset 0x400)
+Identical to  : bdwlan.elf, bdwlan.e16 (0 byte diff)
+BDF regDmn[0] : 0x0060 (WORLD_0x60 — NOT locked to Japan)
+
+5 GHz CTL Band-Edge Frequencies (payload +0x4e10..+0x4e1a, encoded as 4800 + byte*5 MHz):
+  Raw bytes : 0x4c 0x50 0x64 0x68 0x8c 0x90 0xb0 0xb4 0xb8 0xbd 0xcd
+  MHz       : [5180, 5200, 5300, 5320, 5500, 5520, 5680, 5700, 5720, 5745, 5825]
+  Channels  : [36, 40, 60, 64, 100, 104, 136, 140, 144, 149, 165]
+  CTL power : 0x1d 0x1d 0x1d 0x1d 0x1d 0x1d 0x1d 0x1d 0x1d 0x1d 0x1d (14.5 dBm per edge; non-zero across all bands)
+
+Conclusion:
+  The Sharp SH-51A QCA6390 board calibration file supports the entire 5 GHz band
+  (5180 MHz / ch 36 through 5825 MHz / ch 165) with valid non-zero TX power limits.
+  5 GHz channel blocking on SH-51A is purely software/regulatory (regdb.bin + WifiCountryCode),
+  not an RF hardware or BDF limitation.
